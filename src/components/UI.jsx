@@ -19,14 +19,14 @@ export const UI = ({ hidden, ...props }) => {
   return (
     <>
       <div className="fixed top-0 left-0 right-0 bottom-0 z-10 flex justify-between p-4 flex-col pointer-events-none">
-        <div className="self-start backdrop-blur-md bg-white bg-opacity-50 p-4 rounded-lg">
-          <h1 className="font-black text-xl">My Virtual GF</h1>
-          <p>I will always love you ❤️</p>
+        <div className="self-start backdrop-blur-xl bg-white/10 border border-white/20 p-6 rounded-2xl shadow-2xl">
+          <h1 className="font-bold text-2xl text-white drop-shadow-lg">Clara</h1>
+          <p className="text-white/80 text-sm font-medium">Your AI Companion</p>
         </div>
         <div className="w-full flex flex-col items-end justify-center gap-4">
           <button
             onClick={() => setCameraZoomed(!cameraZoomed)}
-            className="pointer-events-auto bg-pink-500 hover:bg-pink-600 text-white p-4 rounded-md"
+            className="pointer-events-auto backdrop-blur-xl bg-black/20 hover:bg-black/30 border border-white/20 text-white p-4 rounded-2xl transition-all duration-200 hover:scale-105 shadow-lg"
           >
             {cameraZoomed ? (
               <svg
@@ -69,7 +69,7 @@ export const UI = ({ hidden, ...props }) => {
                 body.classList.add("greenScreen");
               }
             }}
-            className="pointer-events-auto bg-pink-500 hover:bg-pink-600 text-white p-4 rounded-md"
+            className="pointer-events-auto backdrop-blur-xl bg-black/20 hover:bg-black/30 border border-white/20 text-white p-4 rounded-2xl transition-all duration-200 hover:scale-105 shadow-lg"
           >
             <svg
               xmlns="http://www.w3.org/2000/svg"
@@ -86,10 +86,10 @@ export const UI = ({ hidden, ...props }) => {
             </svg>
           </button>
         </div>
-        <div className="flex items-center gap-2 pointer-events-auto max-w-screen-sm w-full mx-auto">
+        <div className="flex items-center gap-3 pointer-events-auto max-w-screen-sm w-full mx-auto">
           <input
-            className="w-full placeholder:text-gray-800 placeholder:italic p-4 rounded-md bg-opacity-50 bg-white backdrop-blur-md"
-            placeholder="Type a message..."
+            className="flex-1 placeholder:text-white/50 text-white p-4 rounded-2xl bg-white/10 backdrop-blur-xl border border-white/20 focus:outline-none focus:ring-2 focus:ring-white/30 focus:border-transparent transition-all duration-200 shadow-lg"
+            placeholder="Message Clara..."
             ref={input}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
@@ -100,11 +100,13 @@ export const UI = ({ hidden, ...props }) => {
           <button
             disabled={loading || message}
             onClick={sendMessage}
-            className={`bg-pink-500 hover:bg-pink-600 text-white p-4 px-10 font-semibold uppercase rounded-md ${
-              loading || message ? "cursor-not-allowed opacity-30" : ""
+            className={`backdrop-blur-xl bg-white/20 hover:bg-white/30 border border-white/30 text-white p-4 px-8 font-medium rounded-2xl transition-all duration-200 shadow-lg ${
+              loading || message ? "cursor-not-allowed opacity-40" : "hover:scale-105"
             }`}
           >
-            Send
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+            </svg>
           </button>
         </div>
       </div>

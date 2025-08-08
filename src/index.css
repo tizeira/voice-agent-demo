@@ -14,11 +14,15 @@
 
 body {
   margin: 0;
-  background-color: #faaca8;
-  background-image: linear-gradient(19deg, #faaca8 0%, #ddd6f3 100%);
+  background: url('/consultorio.png');
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+  background-repeat: no-repeat;
 }
 
 body.greenScreen {
-  background-color: #00ff00;
-  background-image: none;
+  background: #00ff00;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
