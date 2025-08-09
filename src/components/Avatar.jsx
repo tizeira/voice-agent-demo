@@ -10,6 +10,7 @@ import React, { useEffect, useRef, useState } from "react";
 
 import * as THREE from "three";
 import { useChat } from "../hooks/useChat";
+import { useElevenLabs } from "../hooks/useElevenLabs";
 
 const facialExpressions = {
   default: {},
@@ -108,27 +109,103 @@ let setupMode = false;
 
 export function Avatar(props) {
   const { nodes, materials, scene } = useGLTF(
-    "/models/clara.glb"
+    "/models/64f1a714fe61576b46f27ca2.glb"
   );
 
-  const { message, onMessagePlayed, chat } = useChat();
+  // Sistema híbrido: ElevenLabs + Chat tradicional
+  const CLARA_AGENT_ID = import.meta.env.VITE_CLARA_AGENT_ID || 'default-agent-id';
+  const { isAgentSpeaking, isConnected } = useElevenLabs(CLARA_AGENT_ID);
+  
+  // Chat tradicional (fallback)
+  const { message, onMessagePlayed } = useChat();
+  const [lipsync, setLipsync] = useState(null);
+  const [currentTime, setCurrentTime] = useState(0);
+  const audioRef = useRef(null);
+  const audioContextRef = useRef(null);
+  const frameId = useRef(null);
 
-  const [lipsync, setLipsync] = useState();
-
+  // Reaccionar a la conversación de voz (ElevenLabs) - PRIORIDAD
   useEffect(() => {
-    console.log(message);
+    if (isConnected) {
+      if (isAgentSpeaking) {
+        // Clara está hablando por voz
+        const talkingOptions = ["Talking_0", "Talking_1"];
+        const randomTalking = talkingOptions[Math.floor(Math.random() * talkingOptions.length)];
+        setAnimation(randomTalking);
+        setFacialExpression("smile");
+      } else {
+        // Clara está escuchando
+        setAnimation("Idle");
+        setFacialExpression("default");
+      }
+      return; // No procesar chat tradicional cuando hay voz activa
+    }
+  }, [isAgentSpeaking, isConnected]);
+
+  // Chat tradicional (solo cuando NO hay conexión de voz)
+  useEffect(() => {
+    if (isConnected) return; // Prioridad a la conversación de voz
+
     if (!message) {
       setAnimation("Idle");
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      }
+      setLipsync(null);
       return;
     }
-    setAnimation(message.animation);
-    setFacialExpression(message.facialExpression);
-    setLipsync(message.lipsync);
-    const audio = new Audio("data:audio/mp3;base64," + message.audio);
-    audio.play();
-    setAudio(audio);
-    audio.onended = onMessagePlayed;
-  }, [message]);
+
+    const setupAudio = async () => {
+      try {
+        // Limpiar audio anterior
+        if (audioRef.current) {
+          audioRef.current.pause();
+          audioRef.current.currentTime = 0;
+        }
+
+        // Configurar nuevo audio
+        const audio = new Audio("data:audio/mp3;base64," + message.audio);
+        audio.onended = () => {
+          onMessagePlayed();
+          setAnimation("Idle");
+          setLipsync(null);
+        };
+
+        // Configurar el seguimiento del tiempo de audio
+        const updateTime = () => {
+          setCurrentTime(audio.currentTime);
+          frameId.current = requestAnimationFrame(updateTime);
+        };
+
+        audio.onplay = () => {
+          frameId.current = requestAnimationFrame(updateTime);
+        };
+
+        audioRef.current = audio;
+        setLipsync(message.lipsync);
+        setAnimation(message.animation || "Talking_0");
+        setFacialExpression(message.facialExpression || "default");
+        
+        await audio.play();
+      } catch (error) {
+        console.error("Error reproduciendo audio:", error);
+      }
+    };
+
+    if (message.audio && message.lipsync) {
+      setupAudio();
+    }
+
+    return () => {
+      if (frameId.current) {
+        cancelAnimationFrame(frameId.current);
+      }
+      if (audioRef.current) {
+        audioRef.current.pause();
+      }
+    };
+  }, [message, isConnected, onMessagePlayed]);
 
   const { animations } = useGLTF("/models/animations.glb");
 
@@ -137,13 +214,16 @@ export function Avatar(props) {
   const [animation, setAnimation] = useState(
     animations.find((a) => a.name === "Idle") ? "Idle" : animations[0].name // Check if Idle animation exists otherwise use first animation
   );
+  
   useEffect(() => {
-    actions[animation]
-      .reset()
-      .fadeIn(mixer.stats.actions.inUse === 0 ? 0 : 0.5)
-      .play();
-    return () => actions[animation].fadeOut(0.5);
-  }, [animation]);
+    if (actions[animation]) {
+      actions[animation]
+        .reset()
+        .fadeIn(mixer.stats.actions.inUse === 0 ? 0 : 0.5)
+        .play();
+      return () => actions[animation].fadeOut(0.5);
+    }
+  }, [animation, actions, mixer.stats.actions.inUse]);
 
   const lerpMorphTarget = (target, value, speed = 0.1) => {
     scene.traverse((child) => {
@@ -179,11 +259,12 @@ export function Avatar(props) {
   const [audio, setAudio] = useState();
 
   useFrame(() => {
-    !setupMode &&
+    if (!setupMode && nodes.EyeLeft?.morphTargetDictionary) {
+      // Gestión de expresiones faciales
       Object.keys(nodes.EyeLeft.morphTargetDictionary).forEach((key) => {
         const mapping = facialExpressions[facialExpression];
         if (key === "eyeBlinkLeft" || key === "eyeBlinkRight") {
-          return; // eyes wink/blink are handled separately
+          return;
         }
         if (mapping && mapping[key]) {
           lerpMorphTarget(key, mapping[key], 0.1);
@@ -192,37 +273,39 @@ export function Avatar(props) {
         }
       });
 
-    lerpMorphTarget("eyeBlinkLeft", blink || winkLeft ? 1 : 0, 0.5);
-    lerpMorphTarget("eyeBlinkRight", blink || winkRight ? 1 : 0, 0.5);
+      // Gestión de parpadeo
+      lerpMorphTarget("eyeBlinkLeft", blink || winkLeft ? 1 : 0, 0.5);
+      lerpMorphTarget("eyeBlinkRight", blink || winkRight ? 1 : 0, 0.5);
 
-    // LIPSYNC
-    if (setupMode) {
-      return;
-    }
+      // Sistema de lipsync mejorado (solo para chat tradicional)
+      if (!isConnected) {
+        const appliedMorphTargets = [];
+        
+        if (audioRef.current && lipsync?.mouthCues) {
+          const currentCue = lipsync.mouthCues.find(
+            cue => currentTime >= cue.start && currentTime <= cue.end
+          );
 
-    const appliedMorphTargets = [];
-    if (message && lipsync) {
-      const currentAudioTime = audio.currentTime;
-      for (let i = 0; i < lipsync.mouthCues.length; i++) {
-        const mouthCue = lipsync.mouthCues[i];
-        if (
-          currentAudioTime >= mouthCue.start &&
-          currentAudioTime <= mouthCue.end
-        ) {
-          appliedMorphTargets.push(corresponding[mouthCue.value]);
-          lerpMorphTarget(corresponding[mouthCue.value], 1, 0.2);
-          break;
+          if (currentCue) {
+            const visemeKey = corresponding[currentCue.value];
+            if (visemeKey) {
+              appliedMorphTargets.push(visemeKey);
+              lerpMorphTarget(visemeKey, 1, 0.2);
+            }
+          }
         }
+
+        // Resetear visemas no utilizados
+        Object.values(corresponding).forEach((visemeKey) => {
+          if (!appliedMorphTargets.includes(visemeKey)) {
+            lerpMorphTarget(visemeKey, 0, 0.1);
+          }
+        });
       }
     }
-
-    Object.values(corresponding).forEach((value) => {
-      if (appliedMorphTargets.includes(value)) {
-        return;
-      }
-      lerpMorphTarget(value, 0, 0.1);
-    });
   });
+
+  const { chat } = useChat();
 
   useControls("FacialExpressions", {
     chat: button(() => chat()),
@@ -250,44 +333,48 @@ export function Avatar(props) {
       setupMode = false;
     }),
     logMorphTargetValues: button(() => {
-      const emotionValues = {};
-      Object.keys(nodes.EyeLeft.morphTargetDictionary).forEach((key) => {
-        if (key === "eyeBlinkLeft" || key === "eyeBlinkRight") {
-          return; // eyes wink/blink are handled separately
-        }
-        const value =
-          nodes.EyeLeft.morphTargetInfluences[
-            nodes.EyeLeft.morphTargetDictionary[key]
-          ];
-        if (value > 0.01) {
-          emotionValues[key] = value;
-        }
-      });
-      console.log(JSON.stringify(emotionValues, null, 2));
+      if (nodes.EyeLeft?.morphTargetDictionary) {
+        const emotionValues = {};
+        Object.keys(nodes.EyeLeft.morphTargetDictionary).forEach((key) => {
+          if (key === "eyeBlinkLeft" || key === "eyeBlinkRight") {
+            return; // eyes wink/blink are handled separately
+          }
+          const value =
+            nodes.EyeLeft.morphTargetInfluences[
+              nodes.EyeLeft.morphTargetDictionary[key]
+            ];
+          if (value > 0.01) {
+            emotionValues[key] = value;
+          }
+        });
+        console.log(JSON.stringify(emotionValues, null, 2));
+      }
     }),
   });
 
   const [, set] = useControls("MorphTarget", () =>
-    Object.assign(
-      {},
-      ...Object.keys(nodes.EyeLeft.morphTargetDictionary).map((key) => {
-        return {
-          [key]: {
-            label: key,
-            value: 0,
-            min: nodes.EyeLeft.morphTargetInfluences[
-              nodes.EyeLeft.morphTargetDictionary[key]
-            ],
-            max: 1,
-            onChange: (val) => {
-              if (setupMode) {
-                lerpMorphTarget(key, val, 1);
-              }
-            },
-          },
-        };
-      })
-    )
+    nodes.EyeLeft?.morphTargetDictionary
+      ? Object.assign(
+          {},
+          ...Object.keys(nodes.EyeLeft.morphTargetDictionary).map((key) => {
+            return {
+              [key]: {
+                label: key,
+                value: 0,
+                min: nodes.EyeLeft.morphTargetInfluences[
+                  nodes.EyeLeft.morphTargetDictionary[key]
+                ],
+                max: 1,
+                onChange: (val) => {
+                  if (setupMode) {
+                    lerpMorphTarget(key, val, 1);
+                  }
+                },
+              },
+            };
+          })
+        )
+      : {}
   );
 
   useEffect(() => {
@@ -339,12 +426,6 @@ export function Avatar(props) {
         skeleton={nodes.Wolf3D_Hair.skeleton}
       />
       <skinnedMesh
-        name="Wolf3D_Glasses"
-        geometry={nodes.Wolf3D_Glasses.geometry}
-        material={materials.Wolf3D_Glasses}
-        skeleton={nodes.Wolf3D_Glasses.skeleton}
-      />
-      <skinnedMesh
         name="EyeLeft"
         geometry={nodes.EyeLeft.geometry}
         material={materials.Wolf3D_Eye}
@@ -380,5 +461,5 @@ export function Avatar(props) {
   );
 }
 
-useGLTF.preload("/models/clara.glb");
+useGLTF.preload("/models/64f1a714fe61576b46f27ca2.glb");
 useGLTF.preload("/models/animations.glb");

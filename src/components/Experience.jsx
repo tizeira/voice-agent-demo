@@ -6,7 +6,7 @@ import {
 } from "@react-three/drei";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useChat } from "../hooks/useChat";
-import { Avatar } from "./Avatar";
+import { SafeAvatar } from "./SafeAvatar";
 
 const Dots = (props) => {
   const { loading } = useChat();
@@ -37,9 +37,8 @@ const Dots = (props) => {
   );
 };
 
-export const Experience = () => {
+export const Experience = ({ cameraZoomed = true }) => {
   const cameraControls = useRef();
-  const { cameraZoomed } = useChat();
 
   useEffect(() => {
     cameraControls.current.setLookAt(0, 2, 5, 0, 1.5, 0);
@@ -60,7 +59,7 @@ export const Experience = () => {
       <Suspense>
         <Dots position-y={1.75} position-x={-0.02} />
       </Suspense>
-      <Avatar />
+      <SafeAvatar />
       <ContactShadows opacity={0.7} />
     </>
   );
