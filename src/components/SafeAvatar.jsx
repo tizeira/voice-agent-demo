@@ -4,7 +4,7 @@ import { button, useControls } from "leva";
 import React, { useEffect, useRef, useState } from "react";
 
 import * as THREE from "three";
-import { useElevenLabs } from "../hooks/useElevenLabs";
+import { useElevenLabsContext } from "../contexts/ElevenLabsContext";
 import { useChat } from "../hooks/useChat";
 
 const facialExpressions = {
@@ -50,6 +50,24 @@ const facialExpressions = {
 
 let setupMode = false;
 
+// 🎯 ANIMATION SYSTEM ISOLATION SOLUTION:
+// Problem: Multiple animation systems (facial expressions at 60fps + lip-sync at 15fps) 
+// were conflicting on overlapping morphTargets, causing lip-sync to malfunction.
+// 
+// Solution: During speech (isAgentSpeaking = true):
+// 1. Reserve mouth morphTargets exclusively for lip-sync
+// 2. Apply same 15fps throttling to all facial animations  
+// 3. Use consistent lerp speed (0.08) for smooth transitions
+// 4. Allow eye/brow expressions to continue normally
+
+// MorphTargets reservados para lip-sync durante el habla
+const MOUTH_MORPH_TARGETS = [
+  'jawOpen',
+  'viseme_PP', 'viseme_aa', 'viseme_O', 'viseme_I',
+  'mouthLeft', 'mouthSmileLeft', 'mouthSmileRight',
+  'mouthFrownLeft', 'mouthFrownRight', 'mouthShrugLower', 'mouthFunnel'
+];
+
 export function SafeAvatar(props) {
   const { nodes, materials, scene } = useGLTF("/models/clara.glb");
 
@@ -70,35 +88,67 @@ export function SafeAvatar(props) {
     );
   }
 
-  // Sistema híbrido: ElevenLabs + Chat tradicional
-  const CLARA_AGENT_ID = import.meta.env.VITE_CLARA_AGENT_ID || 'default-agent-id';
-  const { isAgentSpeaking, isConnected } = useElevenLabs(CLARA_AGENT_ID);
+  // 🎯 SISTEMA UNIFICADO: ElevenLabs con Lip Sync integrado - usando contexto compartido
+  const { 
+    isConnected,
+    isAgentSpeaking,
+    voiceSpectrum,
+    mouthOpen,
+    consonantStrength,
+    vowelMidStrength,
+    vowelOpenStrength,
+    error
+  } = useElevenLabsContext();
+  
+  // Debug: Log valores recibidos en SafeAvatar
+  useEffect(() => {
+    // Log cuando Clara empieza/para de hablar
+    console.log(`[SafeAvatar] State - isAgentSpeaking: ${isAgentSpeaking}, voiceSpectrum: ${voiceSpectrum?.toFixed(3) || '0'}`);
+  }, [isAgentSpeaking]);
+  
+  // Debug: Log morphTargets disponibles (solo una vez)
+  useEffect(() => {
+    const morphTargets = new Set();
+    [nodes.EyeLeft, nodes.EyeRight, nodes.Wolf3D_Head, nodes.Wolf3D_Teeth].forEach(node => {
+      if (node?.morphTargetDictionary) {
+        Object.keys(node.morphTargetDictionary).forEach(key => morphTargets.add(key));
+      }
+    });
+    console.log('[SafeAvatar] Available morphTargets:', Array.from(morphTargets).sort());
+  }, [nodes]);
+  
+  useEffect(() => {
+    // Log periódico cuando hay actividad de voz
+    if (voiceSpectrum > 0.01) {
+      console.log(`[SafeAvatar] Voice Activity - spectrum: ${voiceSpectrum.toFixed(3)}, mouthOpen: ${mouthOpen.toFixed(2)}, consonant: ${consonantStrength.toFixed(2)}, vowelMid: ${vowelMidStrength.toFixed(2)}, vowelOpen: ${vowelOpenStrength.toFixed(2)}`);
+    }
+  }, [voiceSpectrum]);
   
   // Chat tradicional (fallback)
   const { message, onMessagePlayed } = useChat();
   const [chatAudio, setChatAudio] = useState();
   const [lipsync, setLipsync] = useState();
 
-  // Reaccionar a la conversación de voz (ElevenLabs) 
+  // Reaccionar a la conversación de voz (ElevenLabs con Lip Sync integrado)
   useEffect(() => {
-    if (isConnected) {
-      if (isAgentSpeaking) {
-        // Clara está hablando por voz
-        const talkingOptions = ["Talking_0", "Talking_1"];
-        const randomTalking = talkingOptions[Math.floor(Math.random() * talkingOptions.length)];
-        setAnimation(randomTalking);
-        setFacialExpression("smile");
-      } else {
-        // Clara está escuchando
-        setAnimation("Idle");
-        setFacialExpression("default");
-      }
+    // FIX: No depender de isConnected local, usar isAgentSpeaking o voiceSpectrum
+    if (isAgentSpeaking || voiceSpectrum > 0.01) {
+      // Clara está hablando por voz - Voice Spectrum manejará el lipsync
+      const talkingOptions = ["Talking_0", "Talking_1"];
+      const randomTalking = talkingOptions[Math.floor(Math.random() * talkingOptions.length)];
+      setAnimation(randomTalking);
+      setFacialExpression("smile");
+    } else {
+      // Clara está escuchando o inactiva
+      setAnimation("Idle");
+      setFacialExpression("default");
     }
-  }, [isAgentSpeaking, isConnected]);
+  }, [isAgentSpeaking, voiceSpectrum]);
 
   // Reaccionar al chat tradicional (solo cuando no está en modo voz)
   useEffect(() => {
-    if (isConnected) return; // Prioridad a la conversación de voz
+    // FIX: Usar voiceSpectrum para detectar si hay conversación activa
+    if (isAgentSpeaking || voiceSpectrum > 0) return; // Prioridad a la conversación de voz
 
     if (!message) {
       setAnimation("Idle");
@@ -138,48 +188,32 @@ export function SafeAvatar(props) {
   }, [animation, actions, mixer.stats.actions.inUse]);
 
   const lerpMorphTarget = (target, value, speed = 0.1) => {
-    if (nodes.EyeLeft?.morphTargetDictionary?.[target] !== undefined) {
-      const index = nodes.EyeLeft.morphTargetDictionary[target];
-      if (nodes.EyeLeft.morphTargetInfluences) {
-        nodes.EyeLeft.morphTargetInfluences[index] = THREE.MathUtils.lerp(
-          nodes.EyeLeft.morphTargetInfluences[index],
-          value,
-          speed
-        );
+    // Aplicar a todos los nodos que tengan el morph target
+    const nodesToCheck = [
+      nodes.EyeLeft,
+      nodes.EyeRight, 
+      nodes.Wolf3D_Head,
+      nodes.Wolf3D_Teeth
+    ];
+    
+    let targetFound = false;
+    nodesToCheck.forEach(node => {
+      if (node?.morphTargetDictionary?.[target] !== undefined) {
+        targetFound = true;
+        const index = node.morphTargetDictionary[target];
+        if (node.morphTargetInfluences && node.morphTargetInfluences[index] !== undefined) {
+          node.morphTargetInfluences[index] = THREE.MathUtils.lerp(
+            node.morphTargetInfluences[index],
+            value,
+            speed
+          );
+        }
       }
-    }
-
-    if (nodes.EyeRight?.morphTargetDictionary?.[target] !== undefined) {
-      const index = nodes.EyeRight.morphTargetDictionary[target];
-      if (nodes.EyeRight.morphTargetInfluences) {
-        nodes.EyeRight.morphTargetInfluences[index] = THREE.MathUtils.lerp(
-          nodes.EyeRight.morphTargetInfluences[index],
-          value,
-          speed
-        );
-      }
-    }
-
-    if (nodes.Wolf3D_Head?.morphTargetDictionary?.[target] !== undefined) {
-      const index = nodes.Wolf3D_Head.morphTargetDictionary[target];
-      if (nodes.Wolf3D_Head.morphTargetInfluences) {
-        nodes.Wolf3D_Head.morphTargetInfluences[index] = THREE.MathUtils.lerp(
-          nodes.Wolf3D_Head.morphTargetInfluences[index],
-          value,
-          speed
-        );
-      }
-    }
-
-    if (nodes.Wolf3D_Teeth?.morphTargetDictionary?.[target] !== undefined) {
-      const index = nodes.Wolf3D_Teeth.morphTargetDictionary[target];
-      if (nodes.Wolf3D_Teeth.morphTargetInfluences) {
-        nodes.Wolf3D_Teeth.morphTargetInfluences[index] = THREE.MathUtils.lerp(
-          nodes.Wolf3D_Teeth.morphTargetInfluences[index],
-          value,
-          speed
-        );
-      }
+    });
+    
+    // Log ocasional para morphTargets no encontrados cuando el valor es significativo
+    if (!targetFound && value > 0.1 && Math.random() < 0.05) {
+      console.warn(`[SafeAvatar] MorphTarget '${target}' not found in model. Value: ${value.toFixed(2)}`);
     }
   };
 
@@ -188,54 +222,106 @@ export function SafeAvatar(props) {
   const [winkRight, setWinkRight] = useState(false);
   const [facialExpression, setFacialExpression] = useState("");
   const [audio, setAudio] = useState();
+  
+  // 🎯 THROTTLING: Reducir frecuencia de lip-sync de 60fps a ~15fps
+  const frameCountRef = useRef(0);
 
   useFrame(() => {
-    // Facial expressions
+    // 🎯 THROTTLING: Solo procesar lip-sync cada 4 frames (~15fps)
+    frameCountRef.current += 1;
+    const shouldUpdateLipSync = frameCountRef.current % 4 === 0;
+    
+    // ✨ FACIAL EXPRESSIONS - con aislamiento durante habla
     if (nodes.EyeLeft?.morphTargetDictionary) {
-      Object.keys(nodes.EyeLeft.morphTargetDictionary).forEach((key) => {
-        const mapping = facialExpressions[facialExpression];
-        if (key === "eyeBlinkLeft" || key === "eyeBlinkRight") {
-          return; // eyes wink/blink are handled separately
-        }
-        if (mapping && mapping[key]) {
-          lerpMorphTarget(key, mapping[key], 0.1);
-        } else {
-          lerpMorphTarget(key, 0, 0.1);
-        }
-      });
-    }
-
-    lerpMorphTarget("eyeBlinkLeft", blink || winkLeft ? 1 : 0, 0.5);
-    lerpMorphTarget("eyeBlinkRight", blink || winkRight ? 1 : 0, 0.5);
-
-    // LIPSYNC (solo para chat tradicional)
-    if (setupMode || !message || !lipsync || !audio?.currentTime) {
-      return;
-    }
-
-    const appliedMorphTargets = [];
-    const currentAudioTime = audio.currentTime;
-    for (let i = 0; i < lipsync.mouthCues.length; i++) {
-      const mouthCue = lipsync.mouthCues[i];
-      if (
-        currentAudioTime >= mouthCue.start &&
-        currentAudioTime <= mouthCue.end
-      ) {
-        appliedMorphTargets.push(mouthCue.value);
+      // Durante habla: usar mismo throttling y skip mouth morphTargets
+      const shouldUpdateFacial = (isAgentSpeaking || voiceSpectrum > 0.01) ? shouldUpdateLipSync : true;
+      const facialLerpSpeed = (isAgentSpeaking || voiceSpectrum > 0.01) ? 0.08 : 0.1;
+      
+      if (shouldUpdateFacial) {
+        Object.keys(nodes.EyeLeft.morphTargetDictionary).forEach((key) => {
+          // Skip blinking (handled separately)
+          if (key === "eyeBlinkLeft" || key === "eyeBlinkRight") return;
+          
+          // 🚫 Skip mouth morphTargets during speech to avoid conflicts
+          if ((isAgentSpeaking || voiceSpectrum > 0.01) && MOUTH_MORPH_TARGETS.includes(key)) {
+            if (Math.random() < 0.01) { // Log ocasional para debugging
+              console.log(`[SafeAvatar] Skipping mouth morphTarget '${key}' during speech - reserved for lip-sync`);
+            }
+            return;
+          }
+          
+          const mapping = facialExpressions[facialExpression];
+          if (mapping && mapping[key]) {
+            lerpMorphTarget(key, mapping[key], facialLerpSpeed);
+          } else {
+            lerpMorphTarget(key, 0, facialLerpSpeed);
+          }
+        });
       }
     }
 
-    const MORPH_TARGET_INFLUENCES = [
-      "viseme_I",
-      "viseme_A",
-      "viseme_O", 
-      "viseme_U",
-    ];
+    // 👀 BLINKING (siempre activo)
+    lerpMorphTarget("eyeBlinkLeft", blink || winkLeft ? 1 : 0, 0.5);
+    lerpMorphTarget("eyeBlinkRight", blink || winkRight ? 1 : 0, 0.5);
 
-    MORPH_TARGET_INFLUENCES.forEach((morphTarget, index) => {
-      let morphTargetValue = appliedMorphTargets.includes(morphTarget) ? 1 : 0;
-      lerpMorphTarget(morphTarget, morphTargetValue, 0.2);
-    });
+    // 🎵 VOICE SPECTRUM LIPSYNC - Sistema unificado con THROTTLING
+    if ((voiceSpectrum > 0.01 || isAgentSpeaking) && shouldUpdateLipSync) {
+      // Debug: Log cuando se activa el lip-sync
+      if (Math.random() < 0.02) { // 2% de probabilidad para no saturar
+        console.log(`[SafeAvatar LIPSYNC] Applying morphs - voiceSpectrum: ${voiceSpectrum.toFixed(3)}, consonant: ${consonantStrength.toFixed(2)}, vowelMid: ${vowelMidStrength.toFixed(2)}, vowelOpen: ${vowelOpenStrength.toFixed(2)}`);
+      }
+      
+      // Sistema de 3 estados basado en intensidad de spectrum
+      
+      // 🎯 SISTEMA SIMPLIFICADO: Solo 2 estados principales para evitar cambios bruscos
+      
+      // Estado 1: BOCA CERRADA/SEMI-CERRADA (spectrum < 0.5)
+      if (voiceSpectrum < 0.5) {
+        lerpMorphTarget("viseme_PP", 0.6, 0.08);  // Más sutil y lerp lento
+        lerpMorphTarget("viseme_O", 0.2, 0.08);   // Ligera apertura
+        lerpMorphTarget("viseme_aa", 0, 0.08);
+        lerpMorphTarget("viseme_I", 0, 0.08);
+      }
+      // Estado 2: BOCA ABIERTA (spectrum >= 0.5)
+      else {
+        lerpMorphTarget("viseme_aa", 0.7, 0.08);  // Más sutil que 1.0
+        lerpMorphTarget("viseme_O", 0.3, 0.08);   // Blend suave
+        lerpMorphTarget("viseme_PP", 0, 0.08);
+        lerpMorphTarget("viseme_I", 0.2, 0.08);   // Ligera contribución
+      }
+      
+      // APERTURA DE MANDÍBULA más sutil
+      lerpMorphTarget("jawOpen", mouthOpen * 0.25, 0.08);  // Reducido de 0.5 a 0.25
+      
+    } else {
+      // 📝 LIPSYNC TRADICIONAL (solo para chat de texto cuando NO hay voz)
+      // FIX: Usar condición más simple para chat tradicional
+      if (message && lipsync && audio?.currentTime && !isAgentSpeaking && voiceSpectrum < 0.01) {
+        const appliedMorphTargets = [];
+        const currentAudioTime = audio.currentTime;
+        
+        for (let i = 0; i < lipsync.mouthCues.length; i++) {
+          const mouthCue = lipsync.mouthCues[i];
+          if (currentAudioTime >= mouthCue.start && currentAudioTime <= mouthCue.end) {
+            appliedMorphTargets.push(mouthCue.value);
+          }
+        }
+
+        const TRADITIONAL_MORPH_TARGETS = ["viseme_I", "viseme_A", "viseme_O", "viseme_U"];
+        
+        TRADITIONAL_MORPH_TARGETS.forEach((morphTarget) => {
+          let morphTargetValue = appliedMorphTargets.includes(morphTarget) ? 1 : 0;
+          lerpMorphTarget(morphTarget, morphTargetValue, 0.2);
+        });
+      } else {
+        // RESETEAR todos los visemas cuando no hay audio
+        const ALL_VISEMES = ["viseme_PP", "viseme_aa", "viseme_O", "viseme_I", "viseme_U", "viseme_FF", "viseme_TH", "viseme_kk"];  // Corregido: aa en minúscula
+        ALL_VISEMES.forEach(viseme => {
+          lerpMorphTarget(viseme, 0, 0.2);
+        });
+        lerpMorphTarget("jawOpen", 0, 0.2);
+      }
+    }
   });
 
   // Auto blinking

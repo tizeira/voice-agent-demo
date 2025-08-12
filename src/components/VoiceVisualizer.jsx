@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 
-export default function VoiceVisualizer({ isActive, type = 'bars', className = '' }) {
+export default function VoiceVisualizer({ isActive, voiceSpectrum = 0, type = 'bars', className = '' }) {
   const canvasRef = useRef(null);
   const animationRef = useRef(null);
 
@@ -22,31 +22,39 @@ export default function VoiceVisualizer({ isActive, type = 'bars', className = '
       ctx.clearRect(0, 0, width, height);
       
       if (type === 'bars') {
-        // Dibujar barras de audio animadas
+        // Barras de audio basadas en voice spectrum real
         const barCount = 12;
         const barWidth = width / barCount;
         
         for (let i = 0; i < barCount; i++) {
-          const barHeight = Math.sin(Date.now() * 0.01 + i) * 15 + height * 0.3;
+          // Altura basada en spectrum real + variación por barra
+          const baseHeight = height * 0.2;
+          const spectrumHeight = voiceSpectrum * height * 0.6;
+          const variation = Math.sin(Date.now() * 0.008 + i * 0.5) * 8;
+          const barHeight = baseHeight + spectrumHeight + variation;
+          
           const x = i * barWidth + barWidth * 0.2;
           const y = (height - barHeight) / 2;
           
-          // Gradiente de color
+          // Intensidad de color basada en spectrum
+          const intensity = 0.4 + voiceSpectrum * 0.6;
           const gradient = ctx.createLinearGradient(0, y, 0, y + barHeight);
-          gradient.addColorStop(0, `hsla(${200 + i * 3}, 70%, 60%, 0.8)`);
-          gradient.addColorStop(1, `hsla(${200 + i * 3}, 70%, 40%, 0.4)`);
+          gradient.addColorStop(0, `hsla(${200 + i * 3}, 70%, 60%, ${intensity})`);
+          gradient.addColorStop(1, `hsla(${200 + i * 3}, 70%, 40%, ${intensity * 0.6})`);
           
           ctx.fillStyle = gradient;
           ctx.fillRect(x, y, barWidth * 0.6, barHeight);
         }
       } else if (type === 'wave') {
-        // Dibujar onda sinusoidal
+        // Dibujar onda sinusoidal basada en voice spectrum real
         ctx.beginPath();
         ctx.strokeStyle = 'rgba(79, 70, 229, 0.8)';
         ctx.lineWidth = 2;
         
-        const amplitude = 20;
-        const frequency = 0.05;
+        const baseAmplitude = 5;
+        const spectrumAmplitude = voiceSpectrum * 25; // Amplitud basada en audio real
+        const amplitude = baseAmplitude + spectrumAmplitude;
+        const frequency = 0.05 + (voiceSpectrum * 0.02); // Frecuencia varía con el audio
         const time = Date.now() * 0.003;
         
         for (let x = 0; x < width; x++) {
@@ -56,9 +64,9 @@ export default function VoiceVisualizer({ isActive, type = 'bars', className = '
         
         ctx.stroke();
         
-        // Añadir segunda onda con diferente fase
+        // Segunda onda más sutil
         ctx.beginPath();
-        ctx.strokeStyle = 'rgba(79, 70, 229, 0.4)';
+        ctx.strokeStyle = `rgba(79, 70, 229, ${0.3 + voiceSpectrum * 0.3})`;
         ctx.lineWidth = 1;
         
         for (let x = 0; x < width; x++) {
@@ -105,7 +113,7 @@ export default function VoiceVisualizer({ isActive, type = 'bars', className = '
         animationRef.current = null;
       }
     };
-  }, [isActive, type]);
+  }, [isActive, type, voiceSpectrum]);
 
   if (!isActive) {
     return (

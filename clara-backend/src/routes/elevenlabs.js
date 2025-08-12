@@ -61,4 +61,51 @@ router.get('/health', async (req, res) => {
   });
 });
 
+/**
+ * GET /api/elevenlabs/debug
+ * Debug endpoint para diagnóstico
+ */
+router.get('/debug', async (req, res) => {
+  try {
+    const config = {
+      apiKeyPresent: !!process.env.ELEVENLABS_API_KEY,
+      apiKeyLength: process.env.ELEVENLABS_API_KEY ? process.env.ELEVENLABS_API_KEY.length : 0,
+      agentIdPresent: !!process.env.ELEVENLABS_AGENT_ID,
+      agentId: process.env.ELEVENLABS_AGENT_ID || 'NOT_SET',
+      baseUrl: 'https://api.elevenlabs.io/v1/convai/conversation',
+      nodeEnv: process.env.NODE_ENV || 'development',
+      port: process.env.PORT || 3001
+    };
+
+    // Intentar hacer una llamada de prueba solo si hay agentId
+    let testResult = null;
+    if (process.env.ELEVENLABS_AGENT_ID && process.env.ELEVENLABS_API_KEY) {
+      try {
+        const result = await elevenLabsService.getSignedUrl(process.env.ELEVENLABS_AGENT_ID);
+        testResult = { success: true, message: 'Test call successful', hasSignedUrl: !!result.signedUrl };
+      } catch (error) {
+        testResult = { 
+          success: false, 
+          error: error.message,
+          status: error.status || 'unknown'
+        };
+      }
+    }
+
+    res.json({
+      success: true,
+      config,
+      testResult,
+      timestamp: new Date().toISOString()
+    });
+
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: error.message,
+      timestamp: new Date().toISOString()
+    });
+  }
+});
+
 export default router;

@@ -2,7 +2,13 @@
   "permissions": {
     "allow": [
       "Bash(test:*)",
-      "mcp__sequential-thinking__sequentialthinking"
+      "mcp__sequential-thinking__sequentialthinking",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "WebFetch(domain:elevenlabs.io)",
+      "mcp__github__get_file_contents",
+      "Bash(npm run dev:*)",
+      "Bash(curl:*)",
+      "Bash(yarn list:*)"
     ],
     "deny": []
   }

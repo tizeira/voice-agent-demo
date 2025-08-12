@@ -1,14 +1,12 @@
 import { useRef, useState } from "react";
-import { useElevenLabs } from "../hooks/useElevenLabs";
+import { useElevenLabsContext } from "../contexts/ElevenLabsContext";
 import { useChat } from "../hooks/useChat";
 import VoiceVisualizer from "./VoiceVisualizer";
-
-const CLARA_AGENT_ID = import.meta.env.VITE_CLARA_AGENT_ID || 'default-agent-id';
 
 export const UI = ({ hidden, cameraZoomed, setCameraZoomed, ...props }) => {
   const input = useRef();
   
-  // ElevenLabs voice integration
+  // ElevenLabs voice integration with lip sync - ahora usando el contexto compartido
   const {
     status,
     isConnected,
@@ -16,22 +14,20 @@ export const UI = ({ hidden, cameraZoomed, setCameraZoomed, ...props }) => {
     isAgentSpeaking,
     error,
     volume,
+    voiceSpectrum,
     startConversation,
     stopConversation,
     setVolume,
     canStart,
     canStop
-  } = useElevenLabs(CLARA_AGENT_ID);
+  } = useElevenLabsContext();
 
   // Original chat functionality as fallback
   const { chat, loading, message } = useChat();
 
   const handleStartConversation = async () => {
     try {
-      await startConversation({
-        connectionType: 'websocket',
-        autoReconnect: false // Evitar auto-reconexión automática
-      });
+      await startConversation();
     } catch (error) {
       console.error('Error starting conversation:', error);
     }
@@ -75,6 +71,7 @@ export const UI = ({ hidden, cameraZoomed, setCameraZoomed, ...props }) => {
             <div className="mt-3">
               <VoiceVisualizer 
                 isActive={isAgentSpeaking}
+                voiceSpectrum={voiceSpectrum}
                 type="wave"
                 className="opacity-80"
               />
